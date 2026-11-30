@@ -12,6 +12,9 @@ kotlinxBenchmark = "0.5.0"
 
 androidxTestRunner = "1.7.0"
 rustLang = "0.3.0"
+kmIo = "0.4.0"
+onceCell = "0.1.1"
+getrandom = "0.2.0"
 
 [plugins]
 android-kotlin-multiplatform-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "androidKmp" }
@@ -34,12 +37,16 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 rust-lang-kotlin = { module = "io.github.kotlinmania:rust-lang-kotlin", version.ref = "rustLang" }
+km-io = { module = "io.github.kotlinmania:km-io", version.ref = "kmIo" }
+once-cell-kotlin = { module = "io.github.kotlinmania:once-cell-kotlin", version.ref = "onceCell" }
+getrandom-kotlin = { module = "io.github.kotlinmania:getrandom-kotlin", version.ref = "getrandom" }
 
 [bundles]
 tempfile-kotlin-commonMain = [
-  "kotlinx-coroutines-core",
-  "kotlinx-datetime",
-  "collections-immutable",
+  "rust-lang-kotlin",
+  "km-io",
+  "once-cell-kotlin",
+  "getrandom-kotlin",
 ]
 tempfile-kotlin-commonTest = [
   "kotlinx-coroutines-test",
