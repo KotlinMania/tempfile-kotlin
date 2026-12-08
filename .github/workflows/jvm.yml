@@ -11,6 +11,28 @@ on:
         type: string
         required: false
         default: "build-and-test"
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Host platform runner for JVM + JNI C bindings"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - macosArm64
+          - linuxX64
+          - linuxArm64
+          - mingwX64
+      phase:
+        description: "Execution phase"
+        required: false
+        default: "build-and-test"
+        type: choice
+        options:
+          - build-and-test
+          - build-only
+          - test-only
 
 permissions:
   contents: read
@@ -35,11 +57,11 @@ jobs:
       - name: Build JVM target and platform JNI bindings (macosArm64)
         if: ${{ (inputs.phase || 'build-and-test') != 'test-only' }}
         shell: bash
-        run: ./gradlew jvmMainClasses jvmTestClasses jvmJar --no-configuration-cache
+        run: ./gradlew jvmMainClasses jvmTestClasses jvmJar compileJvmFeaturePartitions --no-configuration-cache
       - name: Test JVM target and platform JNI bindings (macosArm64)
         if: ${{ (inputs.phase || 'build-and-test') != 'build-only' }}
         shell: bash
-        run: ./gradlew jvmTest --no-configuration-cache
+        run: ./gradlew jvmTest testJvmFeaturePartitions --no-configuration-cache
       - name: Upload test reports (JVM - macosArm64)
         if: success() || failure()
         uses: actions/upload-artifact@v7
@@ -70,11 +92,11 @@ jobs:
       - name: Build JVM target and platform JNI bindings (linuxX64)
         if: ${{ (inputs.phase || 'build-and-test') != 'test-only' }}
         shell: bash
-        run: ./gradlew jvmMainClasses jvmTestClasses jvmJar --no-configuration-cache
+        run: ./gradlew jvmMainClasses jvmTestClasses jvmJar compileJvmFeaturePartitions --no-configuration-cache
       - name: Test JVM target and platform JNI bindings (linuxX64)
         if: ${{ (inputs.phase || 'build-and-test') != 'build-only' }}
         shell: bash
-        run: ./gradlew jvmTest --no-configuration-cache
+        run: ./gradlew jvmTest testJvmFeaturePartitions --no-configuration-cache
       - name: Upload test reports (JVM - linuxX64)
         if: success() || failure()
         uses: actions/upload-artifact@v7
@@ -105,11 +127,11 @@ jobs:
       - name: Build JVM target and platform JNI bindings (linuxArm64)
         if: ${{ (inputs.phase || 'build-and-test') != 'test-only' }}
         shell: bash
-        run: ./gradlew jvmMainClasses jvmTestClasses jvmJar --no-configuration-cache
+        run: ./gradlew jvmMainClasses jvmTestClasses jvmJar compileJvmFeaturePartitions --no-configuration-cache
       - name: Test JVM target and platform JNI bindings (linuxArm64)
         if: ${{ (inputs.phase || 'build-and-test') != 'build-only' }}
         shell: bash
-        run: ./gradlew jvmTest --no-configuration-cache
+        run: ./gradlew jvmTest testJvmFeaturePartitions --no-configuration-cache
       - name: Upload test reports (JVM - linuxArm64)
         if: success() || failure()
         uses: actions/upload-artifact@v7
@@ -142,11 +164,11 @@ jobs:
       - name: Build JVM target and platform JNI bindings (mingwX64)
         if: ${{ (inputs.phase || 'build-and-test') != 'test-only' }}
         shell: bash
-        run: ./gradlew jvmMainClasses jvmTestClasses jvmJar --no-configuration-cache
+        run: ./gradlew jvmMainClasses jvmTestClasses jvmJar compileJvmFeaturePartitions --no-configuration-cache
       - name: Test JVM target and platform JNI bindings (mingwX64)
         if: ${{ (inputs.phase || 'build-and-test') != 'build-only' }}
         shell: bash
-        run: ./gradlew jvmTest --no-configuration-cache
+        run: ./gradlew jvmTest testJvmFeaturePartitions --no-configuration-cache
       - name: Upload test reports (JVM - mingwX64)
         if: success() || failure()
         uses: actions/upload-artifact@v7

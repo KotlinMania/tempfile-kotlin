@@ -1,34 +1,38 @@
-// port-lint: tests tempfile/tests/tempfile.rs
+// port-lint: tests tests/tempfile.rs
 package io.github.kotlinmania.tempfile.file
 
+import io.github.kotlinmania.io.files.Path
+import io.github.kotlinmania.io.files.SystemFileSystem
 import io.github.kotlinmania.tempfile.dir.tempdir
-import io.github.kotlinmania.tempfile.tempfile
-import io.github.kotlinmania.tempfile.tempfileIn
 import kotlin.test.Test
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.assertEquals
 
 class TempFileTest {
     @Test
     fun testBasic() {
         val tmpfile = tempfile().getOrThrow()
-        val path = tmpfile.path()
-        assertTrue(fileExists(path))
-        tmpfile.close()
-        assertFalse(fileExists(path))
+        tmpfile.writeString("abcde").getOrThrow()
+        tmpfile.seek(SeekFrom.Start(0)).getOrThrow()
+        val buf = StringBuilder()
+        tmpfile.readToString(buf).getOrThrow()
+        assertEquals("abcde", buf.toString())
     }
 
     @Test
     fun testCleanup() {
         val tmpdir = tempdir().getOrThrow()
-        val tmpfile = tempfileIn(tmpdir.path()).getOrThrow()
-        val path = tmpfile.path()
-        assertTrue(fileExists(path))
-        tmpfile.close()
-        assertFalse(fileExists(path))
-        tmpdir.close()
+        try {
+            run {
+                val tmpfile = tempfileIn(tmpdir.path()).getOrThrow()
+                tmpfile.writeString("abcde").getOrThrow()
+            }
+            val numFiles = SystemFileSystem.list(Path(tmpdir.path())).size
+            assertEquals(0, numFiles)
+        } finally {
+            tmpdir.close()
+        }
     }
 
-    // Upstream test_pathological_cleaner is Linux-only and tests race conditions between
-    // thread::spawn sync_channel(0) and background file deletion.
+    // Upstream test_pathological_cleaner is #[cfg(target_os = "linux")] using std::sync::mpsc::sync_channel(0)
+    // and background OS thread racing 10,000 O_TMPFILE creations.
 }

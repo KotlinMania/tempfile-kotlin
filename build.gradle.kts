@@ -57,6 +57,7 @@ plugins {
     alias(libs.plugins.ktlint)
     alias(libs.plugins.kotlinx.benchmark)
     alias(libs.plugins.kotlin.allopen)
+    id("io.github.kotlinmania.feature-partitions")
     `maven-publish`
     signing
 }
@@ -280,7 +281,7 @@ val swiftExportEnabled =
 val swiftExportEmbeddableVersion =
     providers
         .gradleProperty("versions.swiftExportEmbeddable")
-        .getOrElse("2.4.20-km.5")
+        .getOrElse("2.4.20-km.6")
         .trim()
 val appleFrameworkEnabled = boolProperty("project.apple.framework.enabled", true)
 val appleFrameworkStatic = boolProperty("project.apple.framework.static", false)

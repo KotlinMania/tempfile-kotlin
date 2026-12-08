@@ -11,6 +11,26 @@ on:
         type: string
         required: false
         default: "build-and-test"
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Host runner for Android JVM + JNI + Emulator tests"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - macosArm64
+          - linuxX64
+      phase:
+        description: "Execution phase"
+        required: false
+        default: "build-and-test"
+        type: choice
+        options:
+          - build-and-test
+          - build-only
+          - test-only
 
 permissions:
   contents: read
@@ -45,6 +65,7 @@ jobs:
           assembleAndroidDeviceTest
           assembleUnitTest
           assembleAndroidTest
+          compileAndroidFeaturePartitions
           --no-configuration-cache
       - name: Test Android host and emulator device targets (linuxX64)
         if: ${{ (inputs.phase || 'build-and-test') != 'build-only' }}
@@ -54,6 +75,8 @@ jobs:
           testAndroidHostTest
           verifyAndroidDeviceTestResults
           validateAndroidNativeX64Runtime
+          testAndroidFeaturePartitions
+          testAndroidNativeX64FeaturePartitions
           --no-configuration-cache
       - name: Upload test reports (Android - linuxX64)
         if: success() || failure()
@@ -97,6 +120,7 @@ jobs:
           assembleAndroidDeviceTest
           assembleUnitTest
           assembleAndroidTest
+          compileAndroidFeaturePartitions
           --no-configuration-cache
       - name: Test Android host and JNI bindings (macosArm64)
         if: ${{ (inputs.phase || 'build-and-test') != 'build-only' }}
@@ -104,6 +128,7 @@ jobs:
           ./gradlew
           setupAndroidSdk
           testAndroidHostTest
+          testAndroidFeaturePartitions
           --no-configuration-cache
       - name: Upload test reports (Android - macosArm64)
         if: success() || failure()

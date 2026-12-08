@@ -11,6 +11,28 @@ on:
         type: string
         required: false
         default: "build-and-test"
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Host platform runner for WASM + N-API / WASI C bindings"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - macosArm64
+          - linuxX64
+          - linuxArm64
+          - mingwX64
+      phase:
+        description: "Execution phase"
+        required: false
+        default: "build-and-test"
+        type: choice
+        options:
+          - build-and-test
+          - build-only
+          - test-only
 
 permissions:
   contents: read
@@ -57,6 +79,8 @@ jobs:
           compileProductionLibraryKotlinWasmWasi
           wasmWasiMainClasses
           wasmWasiTestClasses
+          compileWasmJsFeaturePartitions
+          compileWasmWasiFeaturePartitions
           --no-configuration-cache
       - name: Test WASM targets and N-API / WASI bindings (macosArm64)
         if: ${{ (inputs.phase || 'build-and-test') != 'build-only' }}
@@ -116,6 +140,8 @@ jobs:
           compileProductionLibraryKotlinWasmWasi
           wasmWasiMainClasses
           wasmWasiTestClasses
+          compileWasmJsFeaturePartitions
+          compileWasmWasiFeaturePartitions
           --no-configuration-cache
       - name: Test WASM targets and N-API / WASI bindings (linuxX64)
         if: ${{ (inputs.phase || 'build-and-test') != 'build-only' }}
@@ -175,6 +201,8 @@ jobs:
           compileProductionLibraryKotlinWasmWasi
           wasmWasiMainClasses
           wasmWasiTestClasses
+          compileWasmJsFeaturePartitions
+          compileWasmWasiFeaturePartitions
           --no-configuration-cache
       - name: Test WASM targets and N-API / WASI bindings (linuxArm64)
         if: ${{ (inputs.phase || 'build-and-test') != 'build-only' }}
@@ -236,6 +264,8 @@ jobs:
           compileProductionLibraryKotlinWasmWasi
           wasmWasiMainClasses
           wasmWasiTestClasses
+          compileWasmJsFeaturePartitions
+          compileWasmWasiFeaturePartitions
           --no-configuration-cache
       - name: Test WASM targets and N-API / WASI bindings (mingwX64)
         if: ${{ (inputs.phase || 'build-and-test') != 'build-only' }}

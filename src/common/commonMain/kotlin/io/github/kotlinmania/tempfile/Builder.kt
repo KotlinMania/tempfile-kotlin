@@ -1,158 +1,169 @@
-// port-lint: source lib.rs
 package io.github.kotlinmania.tempfile
 
 import io.github.kotlinmania.tempfile.dir.TempDir
-import io.github.kotlinmania.tempfile.dir.createTempDirAt
+import io.github.kotlinmania.tempfile.dir.create as dirCreate
+import io.github.kotlinmania.tempfile.env.tempDir
 import io.github.kotlinmania.tempfile.file.NamedTempFile
+import io.github.kotlinmania.tempfile.file.OpenOptions
+import io.github.kotlinmania.tempfile.file.Permissions
+import io.github.kotlinmania.tempfile.file.TempFile
 import io.github.kotlinmania.tempfile.file.TempPath
-import io.github.kotlinmania.tempfile.file.createNamedFile
-
-/**
- * Default number of random characters in a temporary file/directory name.
- * Matches upstream `crate::NUM_RAND_CHARS` in `src/lib.rs`. Lives alongside
- * [Builder] (its primary caller, via `Builder::default`) rather than in a
- * Rust-shaped `Lib.kt` central catch-all.
- */
-internal const val NUM_RAND_CHARS: Int = 6
+import io.github.kotlinmania.tempfile.file.createNamed
+import io.github.kotlinmania.tempfile.util.createHelper
 
 /**
  * Create a new temporary file or directory with custom options.
- *
- * The defaults match upstream `Builder::default`:
- *  - `prefix = ".tmp"`
- *  - `suffix = ""`
- *  - `randomLen = NUM_RAND_CHARS` (6)
- *  - `append = false`
- *  - `disableCleanup = false`
  */
-class Builder internal constructor(
-    internal var prefix: String,
-    internal var suffix: String,
-    internal var randomLen: Int,
-    internal var append: Boolean,
-    internal var disableCleanup: Boolean,
-    internal var permissions: Int? = null,
+public open class Builder(
+    public var randomLen: Int = NUM_RAND_CHARS,
+    public var prefix: String = ".tmp",
+    public var suffix: String = "",
+    public var append: Boolean = false,
+    public var permissions: Permissions? = null,
+    public var disableCleanup: Boolean = false,
 ) {
-    constructor() : this(
-        prefix = ".tmp",
-        suffix = "",
-        randomLen = NUM_RAND_CHARS,
-        append = false,
-        disableCleanup = false,
-        permissions = null,
-    )
+    public open fun clone(): Builder =
+        Builder(
+            randomLen = randomLen,
+            prefix = prefix,
+            suffix = suffix,
+            append = append,
+            permissions = permissions,
+            disableCleanup = disableCleanup,
+        )
 
-    /** Set a custom filename prefix. */
-    fun prefix(prefix: String): Builder {
+    /**
+     * Set a custom filename prefix. Default: `".tmp"`.
+     */
+    public open fun prefix(prefix: String): Builder {
         this.prefix = prefix
         return this
     }
 
-    /** Set a custom filename suffix (extension). */
-    fun suffix(suffix: String): Builder {
+    /**
+     * Set a custom filename suffix. Default: `""`.
+     */
+    public open fun suffix(suffix: String): Builder {
         this.suffix = suffix
         return this
     }
 
     /**
-     * Set the number of random characters in the filename. A value of `0`
-     * makes the filename deterministic, in which case it is the caller's
-     * responsibility to avoid name collisions.
+     * Set the number of random characters in the generated name. Default: `6`.
      */
-    fun randBytes(rand: Int): Builder {
+    public open fun randBytes(rand: Int): Builder {
         require(rand >= 0) { "rand must be non-negative" }
         this.randomLen = rand
         return this
     }
 
     /**
-     * Set whether the temporary file should be opened in append mode.
+     * Configure the file to be opened in append-only mode. Default: `false`.
      */
-    fun append(append: Boolean): Builder {
+    public open fun append(append: Boolean): Builder {
         this.append = append
         return this
     }
 
     /**
-     * Set whether to disable automatic cleanup of the temporary file or
-     * directory when the resulting handle goes out of scope. Defaults to
-     * `false` (cleanup enabled).
+     * Set the permissions for the new temporary file or directory.
      */
-    fun disableCleanup(disableCleanup: Boolean): Builder {
-        this.disableCleanup = disableCleanup
-        return this
-    }
-
-    /**
-     * Set whether to keep the temporary file or directory after drop/close.
-     */
-    fun keep(keep: Boolean): Builder = disableCleanup(keep)
-
-    /**
-     * Set the file permissions to use when creating the temporary file or directory.
-     */
-    fun permissions(permissions: Int): Builder {
+    public open fun permissions(permissions: Permissions): Builder {
         this.permissions = permissions
         return this
     }
 
     /**
-     * Attempts to make a temporary directory inside of [tempDir]. The
-     * directory and everything inside it will be automatically deleted
-     * once the returned [TempDir] is closed.
+     * Disable automatic cleanup when the resulting [NamedTempFile] or [TempDir] is dropped.
      */
-    fun tempdir(): Result<TempDir> = tempdirIn(tempDir())
+    public open fun disableCleanup(disableCleanup: Boolean): Builder {
+        this.disableCleanup = disableCleanup
+        return this
+    }
 
     /**
-     * Attempts to make a temporary directory inside of [dir]. The directory
-     * and everything inside it will be automatically deleted once the
-     * returned [TempDir] is closed.
+     * Deprecated alias for [Builder.disableCleanup].
      */
-    fun tempdirIn(dir: String): Result<TempDir> =
+    @Deprecated("Use Builder.disableCleanup", ReplaceWith("disableCleanup(keep)"))
+    public open fun keep(keep: Boolean): Builder = disableCleanup(keep)
+
+    /**
+     * Create a named temporary file inside [tempDir].
+     */
+    public open fun tempfile(): Result<NamedTempFile<TempFile>> = tempfileIn(tempDir())
+
+    /**
+     * Create a named temporary file inside [dir].
+     */
+    public open fun tempfileIn(dir: String): Result<NamedTempFile<TempFile>> =
         createHelper(dir, prefix, suffix, randomLen) { path ->
-            createTempDirAt(path).map {
-                TempDir.fromCreatedPath(path, disableCleanup = disableCleanup)
-            }
+            createNamed(
+                path = path,
+                openOptions = OpenOptions.new().append(append),
+                permissions = permissions,
+                keep = disableCleanup,
+            )
         }
 
     /**
-     * Attempts to make a named temporary file inside of [tempDir].
+     * Create a temporary directory inside [tempDir].
      */
-    fun tempfile(): Result<NamedTempFile<String>> = tempfileIn(tempDir())
+    public open fun tempdir(): Result<TempDir> = tempdirIn(tempDir())
 
     /**
-     * Attempts to make a named temporary file inside of [dir].
+     * Create a temporary directory inside [dir].
      */
-    fun tempfileIn(dir: String): Result<NamedTempFile<String>> =
-        makeIn(dir) { path -> Result.success(path) }
-
-    /**
-     * Attempts to create a temporary file using the provided factory function.
-     */
-    fun <F> make(f: (String) -> Result<F>): Result<NamedTempFile<F>> =
-        makeIn(tempDir(), f)
-
-    /**
-     * Attempts to create a temporary file inside [dir] using the provided factory function.
-     */
-    fun <F> makeIn(dir: String, f: (String) -> Result<F>): Result<NamedTempFile<F>> =
+    public open fun tempdirIn(dir: String): Result<TempDir> =
         createHelper(dir, prefix, suffix, randomLen) { path ->
-            createNamedFile(path).flatMap {
-                f(path).map { file ->
-                    NamedTempFile.fromParts(
-                        file,
-                        TempPath.new(path, disableCleanup = disableCleanup),
-                    )
-                }
+            dirCreate(path, permissions, disableCleanup)
+        }
+
+    /**
+     * Create a temporary file or resource inside [tempDir] using closure [f].
+     */
+    public open fun <R> make(f: (String) -> Result<R>): Result<NamedTempFile<R>> = makeIn(tempDir(), f)
+
+    /**
+     * Create a temporary file or resource inside [dir] using closure [f].
+     */
+    public open fun <R> makeIn(dir: String, f: (String) -> Result<R>): Result<NamedTempFile<R>> =
+        createHelper(dir, prefix, suffix, randomLen) { path ->
+            f(path).map { created ->
+                NamedTempFile.fromParts(
+                    file = created,
+                    path = TempPath.new(path = path, disableCleanup = disableCleanup),
+                )
             }
         }
 
-    companion object {
-        fun default(): Builder = Builder()
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is Builder) return false
+        return randomLen == other.randomLen &&
+            prefix == other.prefix &&
+            suffix == other.suffix &&
+            append == other.append &&
+            permissions == other.permissions &&
+            disableCleanup == other.disableCleanup
+    }
 
-        fun new(): Builder = Builder()
+    override fun hashCode(): Int {
+        var result = randomLen
+        result = 31 * result + prefix.hashCode()
+        result = 31 * result + suffix.hashCode()
+        result = 31 * result + append.hashCode()
+        result = 31 * result + (permissions?.hashCode() ?: 0)
+        result = 31 * result + disableCleanup.hashCode()
+        return result
+    }
+
+    override fun toString(): String =
+        "Builder(randomLen=$randomLen, prefix=$prefix, suffix=$suffix, " +
+            "append=$append, permissions=$permissions, disableCleanup=$disableCleanup)"
+
+    public companion object {
+        public fun default(): Builder = Builder()
+
+        public fun new(): Builder = default()
     }
 }
-
-private inline fun <T, R> Result<T>.flatMap(transform: (T) -> Result<R>): Result<R> =
-    fold(onSuccess = transform, onFailure = { Result.failure(it) })

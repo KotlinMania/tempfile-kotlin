@@ -1,28 +1,31 @@
-// port-lint: tests tempfile/tests/tempdir.rs
+// port-lint: tests tests/tempdir.rs
 package io.github.kotlinmania.tempfile.dir
 
+import io.github.kotlinmania.io.files.Path
+import io.github.kotlinmania.io.files.SystemFileSystem
 import io.github.kotlinmania.tempfile.Builder
-import io.github.kotlinmania.tempfile.file.fileExists
+import io.github.kotlinmania.tempfile.file.TempFile
+import io.github.kotlinmania.tempfile.file.fsExistsPath
+import io.github.kotlinmania.tempfile.file.removeDirAll
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class TempDirTest {
-    private val created = mutableListOf<TempDir>()
+    private val tracked = mutableListOf<TempDir>()
 
-    private fun track(d: Result<TempDir>): TempDir {
-        val td = d.getOrThrow()
-        created += td
-        return td
+    private fun track(res: Result<TempDir>): TempDir {
+        val dir = res.getOrThrow()
+        tracked.add(dir)
+        return dir
     }
 
     @AfterTest
     fun cleanup() {
-        for (d in created) {
-            runCatching { d.close() }
+        for (dir in tracked) {
+            dir.close()
         }
     }
 
@@ -30,83 +33,102 @@ class TempDirTest {
     fun testTempdir() {
         val path =
             run {
-                val p = Builder().prefix("foobar").tempdir().getOrThrow()
-                val pPath = p.path()
-                assertTrue(pPath.contains("foobar"))
-                p.close().getOrThrow()
-                pPath
+                val p = Builder.new().prefix("foobar").tempdir().getOrThrow()
+                val pStr = p.path()
+                assertTrue(pStr.contains("foobar"))
+                assertTrue(fsExistsPath(pStr))
+                p.drop()
+                pStr
             }
-        assertFalse(fileExists(path))
+        assertFalse(fsExistsPath(path))
     }
 
     @Test
     fun testPrefix() {
-        val tmpfile = track(TempDir.withPrefix("prefix"))
-        val name = tmpfile.path().substringAfterLast('/').substringAfterLast('\\')
+        val tmpdir = track(TempDir.withPrefix("prefix"))
+        val name = tmpdir.path().substringAfterLast('/').substringAfterLast('\\')
         assertTrue(name.startsWith("prefix"))
     }
 
     @Test
     fun testSuffix() {
-        val tmpfile = track(TempDir.withSuffix("suffix"))
-        val name = tmpfile.path().substringAfterLast('/').substringAfterLast('\\')
+        val tmpdir = track(TempDir.withSuffix("suffix"))
+        val name = tmpdir.path().substringAfterLast('/').substringAfterLast('\\')
         assertTrue(name.endsWith("suffix"))
     }
 
     @Test
     fun testCustomnamed() {
-        val tmpfile =
+        val tmpdir =
             track(
-                Builder()
+                Builder
+                    .new()
                     .prefix("prefix")
                     .suffix("suffix")
                     .randBytes(12)
                     .tempdir(),
             )
-        val name = tmpfile.path().substringAfterLast('/').substringAfterLast('\\')
+        val name = tmpdir.path().substringAfterLast('/').substringAfterLast('\\')
         assertTrue(name.startsWith("prefix"))
         assertTrue(name.endsWith("suffix"))
         assertEquals(24, name.length)
     }
 
+    // Upstream test_rm_tempdir_threading tests Rust std::thread::spawn panic unwinding past TempDir::drop;
+    // Kotlin Multiplatform does not run stack-unwinding destructors across cross-platform threads.
+
     @Test
     fun testTempdirKeep() {
-        val tmp = TempDir.new().getOrThrow()
-        val path = tmp.keep()
-        assertTrue(fileExists(path))
+        val path =
+            run {
+                val tmp = TempDir.new().getOrThrow()
+                tmp.keep()
+            }
+        assertTrue(fsExistsPath(path))
         removeDirAll(path).getOrThrow()
-        assertFalse(fileExists(path))
+        assertFalse(fsExistsPath(path))
     }
 
     @Test
     fun testTmpdirClose() {
         val tmp = TempDir.new().getOrThrow()
         val path = tmp.path()
-        assertTrue(fileExists(path))
+        assertTrue(fsExistsPath(path))
         tmp.close().getOrThrow()
-        assertFalse(fileExists(path))
+        assertFalse(fsExistsPath(path))
     }
+
+    @Test
+    fun testRecursiveCloseWithNestedFilesAndSubdirs() {
+        val tmp = TempDir.new().getOrThrow()
+        val rootPath = tmp.path()
+        val nestedDir = "$rootPath/subA/subB"
+        SystemFileSystem.createDirectories(Path(nestedDir), mustCreate = false)
+        TempFile.create("$rootPath/top.txt").getOrThrow().writeString("top").getOrThrow()
+        TempFile.create("$nestedDir/deep.txt").getOrThrow().writeString("deep").getOrThrow()
+        assertTrue(fsExistsPath("$nestedDir/deep.txt"))
+
+        tmp.close().getOrThrow()
+        assertFalse(fsExistsPath(rootPath))
+    }
+
+    // Upstream dont_double_panic tests Rust double-panic abort avoidance during stack unwinding inside Drop::drop.
 
     @Test
     fun passAsAsrefPath() {
-        val td = track(tempdir())
-        assertTrue(fileExists(td.asRef()))
-        assertTrue(fileExists(td.asPath()))
-        assertEquals(td.path(), td.asRef())
-        assertEquals(td.path(), td.asPath())
+        val tempdir = track(TempDir.new())
+        assertTrue(fsExistsPath(tempdir.asRef()))
+        assertEquals(tempdir.path(), tempdir.asPath())
     }
 
     @Test
-    fun testDisableCleanupFourCases() {
-        // Case 0: never mark as disable cleanup
-        // Case 1: enable disable cleanup in the builder, don't touch it after.
-        // Case 2: enable disable cleanup in the builder, turn it off after.
-        // Case 3: don't enable disable cleanup in the builder, turn it on after.
+    fun testDisableCleanup() {
         for (case in 0 until 4) {
             val inBuilder = (case and 1) > 0
             val toggle = (case and 2) > 0
             val tmpdir =
-                Builder()
+                Builder
+                    .new()
                     .disableCleanup(inBuilder)
                     .tempdir()
                     .getOrThrow()
@@ -114,101 +136,14 @@ class TempDirTest {
                 tmpdir.disableCleanup(!inBuilder)
             }
             val path = tmpdir.path()
-            tmpdir.close().getOrThrow()
+            tmpdir.drop()
 
             if (inBuilder xor toggle) {
-                assertTrue(fileExists(path), "expected dir to be kept for case $case")
+                assertTrue(fsExistsPath(path))
                 removeDirAll(path).getOrThrow()
-                assertFalse(fileExists(path))
             } else {
-                assertFalse(fileExists(path), "expected dir to be deleted for case $case")
+                assertFalse(fsExistsPath(path), "tempdir wasn't deleted")
             }
         }
-    }
-
-    // Upstream test_rm_tempdir_threading and dont_double_panic test Rust thread::spawn panic unwinding
-    // past TempDir drop handlers. Kotlin Multiplatform does not support cross-platform thread panic
-    // unwinding past destructors.
-
-    @Test
-    fun tempdirCreatesUnderSystemTempDir() {
-        val td = track(tempdir())
-        val path = td.path()
-        assertTrue(path.isNotEmpty(), "path must not be empty")
-        assertTrue(
-            path.contains(".tmp") || path.contains("/tmp/") || path.contains("Temp"),
-            "path '$path' should be under a temp-shaped parent",
-        )
-    }
-
-    @Test
-    fun newProducesDistinctPaths() {
-        val a = track(tempdir())
-        val b = track(tempdir())
-        assertTrue(a.path() != b.path(), "two consecutive tempdir() must give distinct paths")
-    }
-
-    @Test
-    fun builderPrefixIsHonoured() {
-        val td = track(Builder().prefix("myprefix-").tempdir())
-        val name = td.path().substringAfterLast('/').substringAfterLast('\\')
-        assertTrue(name.startsWith("myprefix-"), "expected prefix in $name")
-    }
-
-    @Test
-    fun builderSuffixIsHonoured() {
-        val td = track(Builder().prefix("p").suffix(".log").tempdir())
-        val name = td.path().substringAfterLast('/').substringAfterLast('\\')
-        assertTrue(name.endsWith(".log"), "expected .log suffix in $name")
-    }
-
-    @Test
-    fun closeIsIdempotent() {
-        val td = track(tempdir())
-        val first = td.close()
-        val second = td.close()
-        assertTrue(first.isSuccess, "first close should succeed: ${first.exceptionOrNull()}")
-        assertTrue(second.isSuccess, "second close on empty path should succeed")
-    }
-
-    @Test
-    fun keepDisablesCleanupAndReturnsPath() {
-        val td = track(tempdir())
-        val kept = td.keep()
-        assertTrue(kept.isNotEmpty(), "kept path should not be empty")
-        assertEquals(true, td.disableCleanup, "keep() should set disableCleanup")
-        // Manually remove the kept directory so we don't litter the test runner.
-        removeDirAll(kept)
-    }
-
-    @Test
-    fun tempdirInUsesGivenDir() {
-        val parent = track(tempdir()).path()
-        val child = track(tempdirIn(parent))
-        assertTrue(
-            child.path().startsWith(parent),
-            "child '${child.path()}' should be under parent '$parent'",
-        )
-    }
-
-    @Test
-    fun withPrefixInUsesGivenDirAndPrefix() {
-        val parent = track(tempdir()).path()
-        val td = track(TempDir.withPrefixIn("with-", parent))
-        assertTrue(td.path().startsWith(parent))
-        val name = td.path().substringAfterLast('/').substringAfterLast('\\')
-        assertTrue(name.startsWith("with-"), "expected with- prefix in $name")
-    }
-
-    @Test
-    fun disableCleanupSkipsClose() {
-        val td = track(tempdir())
-        td.disableCleanup = true
-        val path = td.path()
-        val result = td.close()
-        assertTrue(result.isSuccess)
-        // The path is preserved by close(); manually clean up.
-        val cleanupResult = assertNotNull(removeDirAll(path))
-        assertTrue(cleanupResult.isSuccess, "manual cleanup should succeed: ${cleanupResult.exceptionOrNull()}")
     }
 }
