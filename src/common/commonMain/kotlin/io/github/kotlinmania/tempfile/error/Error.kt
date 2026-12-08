@@ -1,113 +1,27 @@
 // port-lint: source error.rs
 package io.github.kotlinmania.tempfile.error
 
-/**
- * Error kind classification matching `std::io::ErrorKind`.
- */
-public enum class IoErrorKind {
-    NotFound,
-    PermissionDenied,
-    ConnectionRefused,
-    ConnectionReset,
-    HostUnreachable,
-    NetworkUnreachable,
-    ConnectionAborted,
-    NotConnected,
-    AddrInUse,
-    AddrNotAvailable,
-    NetworkDown,
-    BrokenPipe,
-    AlreadyExists,
-    WouldBlock,
-    NotADirectory,
-    IsADirectory,
-    DirectoryNotEmpty,
-    ReadOnlyFilesystem,
-    FilesystemLoop,
-    StaleNetworkFileHandle,
-    InvalidInput,
-    InvalidData,
-    TimedOut,
-    WriteZero,
-    StorageFull,
-    NotSeekable,
-    FileTooLarge,
-    ResourceBusy,
-    ExecutableFileBusy,
-    Deadlock,
-    CrossesDevices,
-    TooManyLinks,
-    InvalidFilename,
-    ArgumentListTooLong,
-    Interrupted,
-    Unsupported,
-    UnexpectedEof,
-    OutOfMemory,
-    Other,
-}
+import io.github.kotlinmania.rustlang.alloc.io.error.new
+import io.github.kotlinmania.rustlang.core.error.Error
+import io.github.kotlinmania.rustlang.core.result.Result
+import io.github.kotlinmania.rustlang.std.path.PathBuf
 
-/**
- * Structured I/O error matching `std::io::Error`.
- */
-public open class IoException : RuntimeException {
-    public val kind: IoErrorKind
-    private val renderedPayload: String?
-
-    public constructor(kind: IoErrorKind, message: String) : super(message) {
-        this.kind = kind
-        this.renderedPayload = null
-    }
-
-    public constructor(kind: IoErrorKind, payload: Throwable) : super(payload.message, payload.cause ?: payload) {
-        this.kind = kind
-        this.renderedPayload = payload.toString()
-    }
-
-    override fun toString(): String = renderedPayload ?: (message ?: kind.name)
-}
-
-/**
- * Error wrapper attaching filesystem path context to an [IoException].
- */
 public open class PathError(
-    public val path: String,
-    public val err: IoException,
-) : RuntimeException("$err at path \"$path\"", err.cause ?: err) {
-    public open fun fmt(f: StringBuilder) {
-        f.append("$err at path \"$path\"")
-    }
+    public var path: PathBuf,
+    public var err: io.github.kotlinmania.rustlang.core.io.error.Error,
+) : Error {
+    public open fun fmt(f: StringBuilder): Result<Unit, io.github.kotlinmania.rustlang.core.fmt.Error> = run { f.append("${this.err} at path ${this.path}"); Result.Ok<Unit, io.github.kotlinmania.rustlang.core.fmt.Error>(Unit) }
 
-    public open fun fmt(): String {
-        val sb = StringBuilder()
-        fmt(sb)
-        return sb.toString()
-    }
+    public override fun source(): Error? = this.err.source()
 
-    public open fun source(): Throwable? = err.cause
-
-    override fun toString(): String = fmt()
+    public companion object
 }
 
-/**
- * Extension contract attaching path context to a `Result` on failure.
- */
-public interface IoResultExt<T> {
-    public fun withErrPath(path: () -> String): Result<T>
+public interface IoResultExt<T, SelfType> {
+    public fun withErrPath(path: () -> P): SelfType
 }
 
-/**
- * Attaches the path returned by [path] to an [IoException] failure.
- */
-public fun <T> Result<T>.withErrPath(path: () -> String): Result<T> =
-    fold(
-        onSuccess = { Result.success(it) },
-        onFailure = { e ->
-            val ioErr =
-                if (e is IoException) {
-                    e
-                } else {
-                    IoException(IoErrorKind.Other, e)
-                }
-            Result.failure(IoException(ioErr.kind, PathError(path = path(), err = ioErr)))
-        },
-    )
+public fun <T> Result<T, io.github.kotlinmania.rustlang.core.io.error.Error>.withErrPath(path: () -> P): Result<T, io.github.kotlinmania.rustlang.core.io.error.Error> =
+    this.mapErr({ e ->
+        io.github.kotlinmania.rustlang.core.io.error.Error.new(e.kind(), PathError(path = path().into(), err = e))
+    })

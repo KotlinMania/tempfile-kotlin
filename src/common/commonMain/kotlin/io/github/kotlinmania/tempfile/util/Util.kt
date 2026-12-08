@@ -1,167 +1,91 @@
 // port-lint: source util.rs
+@file:OptIn(ExperimentalUnsignedTypes::class)
+
 package io.github.kotlinmania.tempfile.util
 
-import io.github.kotlinmania.getrandom.getrandom
-import io.github.kotlinmania.io.files.Path
-import io.github.kotlinmania.io.files.SystemFileSystem
-import io.github.kotlinmania.rustlang.core.U128
+import io.github.kotlinmania.fastrand.Rng
+import io.github.kotlinmania.getrandom.u64
+import io.github.kotlinmania.rustlang.alloc.io.error.new
+import io.github.kotlinmania.rustlang.core.io.error.Error
+import io.github.kotlinmania.rustlang.core.io.error.ErrorKind
 import io.github.kotlinmania.rustlang.core.num.saturatingAdd
-import io.github.kotlinmania.rustlang.core.sync.atomic.AtomicU64
-import io.github.kotlinmania.rustlang.core.sync.atomic.Ordering
-import io.github.kotlinmania.rustlang.core.sync.atomic.store
+import io.github.kotlinmania.rustlang.core.result.Result
+import io.github.kotlinmania.rustlang.core.slice.len
+import io.github.kotlinmania.rustlang.core.str.len
+import io.github.kotlinmania.rustlang.std.env.currentDir
+import io.github.kotlinmania.rustlang.std.ffi.OsStr
+import io.github.kotlinmania.rustlang.std.ffi.OsString
+import io.github.kotlinmania.rustlang.std.path.Path
+import io.github.kotlinmania.rustlang.std.path.PathBuf
 import io.github.kotlinmania.tempfile.NUM_RETRIES
-import io.github.kotlinmania.tempfile.error.IoErrorKind
-import io.github.kotlinmania.tempfile.error.IoException
 import io.github.kotlinmania.tempfile.error.withErrPath
 
-private const val WYRAND_ADD: ULong = 0xA0761D6478BD642FuL
-private const val WYRAND_XOR: ULong = 0xE7037ED1A0B428DBuL
-
-private val ALPHANUMERIC_CHARS: CharArray =
-    (
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZ" +
-            "abcdefghijklmnopqrstuvwxyz" +
-            "0123456789"
-    ).toCharArray()
-
-private val globalRngSeed: AtomicU64 = AtomicU64.new(initialSystemSeed())
-
-private fun initialSystemSeed(): ULong = readSystemEntropyU64() ?: 0x4D595DF4D0F33173uL
-
-internal fun readSystemEntropyU64(): ULong? {
-    val bytes = ByteArray(8)
-    val res = getrandom(bytes)
-    if (!res.isOk) return null
-    var value = 0uL
-    for (i in 0 until 8) {
-        value = (value shl 8) or (bytes[i].toULong() and 0xFFuL)
+internal fun tmpname(rng: Rng, prefix: OsStr, suffix: OsStr, randLen: Int): OsString {
+    val capacity = prefix.len().saturatingAdd(suffix.len()).saturatingAdd(randLen)
+    val buf = OsString.withCapacity(capacity)
+    buf.push(prefix)
+    val charBuf = UByteArray(4) { 0u.toUByte() }
+    for (c in List(randLen) { ({ rng.alphanumeric() })() }) {
+        buf.push(c.encodeUtf8(charBuf))
     }
-    return value
+    buf.push(suffix)
+    return buf
 }
 
-private fun wyMix(x: ULong, y: ULong): ULong {
-    val product = U128(high = 0uL, low = x) * U128(high = 0uL, low = y)
-    return product.high xor product.low
-}
-
-/**
- * Deterministic WyRand generator matching `fastrand::Rng`.
- */
-public class FastrandRng(
-    private var state: ULong,
-) {
-    public fun seed(newSeed: ULong) {
-        state = newSeed
+public fun <R> createHelper(base: Path, prefix: OsStr, suffix: OsStr, randomLen: Int, f: (PathBuf) -> Result<R, Error>): Result<R, Error> {
+    val base1 = base
+    // Make the path absolute. Otherwise, changing the current directory can invalidate a stored
+    // path (causing issues when cleaning up temporary files).
+    var base2 = base1
+    // re-borrow to shrink scope
+    val basePathStorage: Any?
+    // slot to store the absolute path, if necessary.
+    if (!base2.isAbsolute()) {
+        val curDir = when (val tryResult = currentDir()) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<R, Error>(tryResult.errValue()) }
+        basePathStorage = curDir.join(base2)
+        base2 = basePathStorage
     }
-
-    public fun nextU64(): ULong {
-        val s = state + WYRAND_ADD
-        state = s
-        return wyMix(s, s xor WYRAND_XOR)
-    }
-
-    public fun alphanumeric(): Char {
-        val idx = (nextU64() % ALPHANUMERIC_CHARS.size.toULong()).toInt()
-        return ALPHANUMERIC_CHARS[idx]
-    }
-
-    public companion object {
-        public fun new(): FastrandRng {
-            val prev = globalRngSeed.fetchAdd(WYRAND_ADD, Ordering.Relaxed)
-            val forked = wyMix(prev, prev xor WYRAND_XOR)
-            return FastrandRng(forked)
+    val numRetries =
+        if (randomLen != 0) {
+            NUM_RETRIES
+        } else {
+            1
         }
-
-        public fun seedGlobal(seed: ULong) {
-            globalRngSeed.store(seed, Ordering.Relaxed)
-        }
-    }
-}
-
-public fun tmpname(
-    rng: FastrandRng,
-    prefix: String,
-    suffix: String,
-    randLen: Int,
-): String {
-    val capacity = prefix.length.saturatingAdd(suffix.length).saturatingAdd(randLen)
-    val buf = StringBuilder(capacity)
-    buf.append(prefix)
-    for (unused in 0 until randLen) {
-        buf.append(rng.alphanumeric())
-    }
-    buf.append(suffix)
-    return buf.toString()
-}
-
-public fun <R> createHelper(
-    base: String,
-    prefix: String,
-    suffix: String,
-    randomLen: Int,
-    f: (String) -> Result<R>,
-): Result<R> {
-    var resolvedBase = base
-    if (!isAbsolutePath(resolvedBase)) {
-        val curDirRes = currentDirResult()
-        val curDir =
-            curDirRes.getOrElse { err ->
-                return Result.failure(err)
-            }
-        resolvedBase = joinPath(curDir, resolvedBase)
-    }
-
-    val numRetries = if (randomLen != 0) NUM_RETRIES else 1
-    val rng = FastrandRng.new()
-
-    for (i in 0 until numRetries) {
-        if (i == 3) {
-            val seed = readSystemEntropyU64()
-            if (seed != null) {
-                rng.seed(seed)
+    // We fork the fastrand rng.
+    val rng = Rng.new()
+    for (i in 0u until numRetries) {
+        // If we fail to create the file the first three times, re-seed from system randomness in
+        // case an attacker is predicting our randomness (fastrand is predictable). If re-seeding
+        // doesn't help, either:
+        //
+        // 1. We have lots of temporary files, possibly created by an attacker but not necessarily.
+        // Re-seeding the randomness won't help here.
+        // 2. We're failing to create random files for some other reason. This shouldn't be the case
+        // given that we're checking error kinds, but it could happen.
+        if (i == 3u) {
+            when (val matchVal = u64()) {
+                is Result.Ok -> {
+                    val seed = matchVal.okValue()
+                    rng.seed(seed)
+                }
+                else -> {}
             }
         }
-        val candidatePath = joinPath(resolvedBase, tmpname(rng, prefix, suffix, randomLen))
-        val attempt = f(candidatePath)
-        val failure = attempt.exceptionOrNull()
-        if (failure is IoException && numRetries > 1) {
-            if (failure.kind == IoErrorKind.AlreadyExists || failure.kind == IoErrorKind.AddrInUse) {
-                continue
+        // avoid unused variable warning for the above.
+        val path = base2.join(tmpname(rng, prefix, suffix, randomLen))
+        return run {
+            val matchVal1 = f(path)
+            when {
+                matchVal1 is Result.Err && matchVal1.errValue().kind() == ErrorKind.AlreadyExists && numRetries > 1u -> { continue }
+                // AddrInUse can happen if we're creating a UNIX domain socket and
+                // the path already exists.
+                matchVal1 is Result.Err && matchVal1.errValue().kind() == ErrorKind.AddrInUse && numRetries > 1u -> { continue }
+                else -> {
+                    val res = matchVal1
+                    res
+                }
             }
         }
-        return attempt
     }
-
-    return Result
-        .failure<R>(IoException(IoErrorKind.AlreadyExists, "too many temporary files exist"))
-        .withErrPath { resolvedBase }
-}
-
-internal fun currentDirResult(): Result<String> =
-    runCatching {
-        SystemFileSystem.resolve(Path(".")).toString()
-    }.fold(
-        onSuccess = { Result.success(it) },
-        onFailure = { err -> Result.failure(IoException(IoErrorKind.NotFound, err)) },
-    )
-
-internal fun isAbsolutePath(path: String): Boolean {
-    if (path.isEmpty()) return false
-    if (path[0] == '/' || path[0] == '\\') return true
-    if (path.length >= 3 && path[1] == ':' && (path[2] == '/' || path[2] == '\\')) {
-        val drive = path[0]
-        return (drive in 'A'..'Z') || (drive in 'a'..'z')
-    }
-    return false
-}
-
-internal fun joinPath(base: String, leaf: String): String {
-    if (leaf.isEmpty()) return base
-    if (isAbsolutePath(leaf)) return leaf
-    if (base.isEmpty() || base == ".") return leaf
-    if (leaf == "." || leaf == "./") return base
-    val cleanLeaf = if (leaf.startsWith("./")) leaf.substring(2) else leaf
-    if (cleanLeaf.isEmpty()) return base
-    val last = base.last()
-    return if (last == '/' || last == '\\') base + cleanLeaf else "$base/$cleanLeaf"
+    return Result.Err<R, Error>(Error.new(ErrorKind.AlreadyExists, "too many temporary files exist")).withErrPath({ base2 })
 }

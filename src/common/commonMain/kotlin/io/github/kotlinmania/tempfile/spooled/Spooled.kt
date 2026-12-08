@@ -1,373 +1,346 @@
 // port-lint: source spooled.rs
 package io.github.kotlinmania.tempfile.spooled
 
+import io.github.kotlinmania.rustlang.alloc.alloc.Global
+import io.github.kotlinmania.rustlang.alloc.io.read.Read
+import io.github.kotlinmania.rustlang.alloc.string.RustAllocString
+import io.github.kotlinmania.rustlang.alloc.vec.Vec
+import io.github.kotlinmania.rustlang.alloc.vec.new
+import io.github.kotlinmania.rustlang.core.io.cursor.Cursor
+import io.github.kotlinmania.rustlang.core.io.error.Error
+import io.github.kotlinmania.rustlang.core.io.ioslice.IoSlice
+import io.github.kotlinmania.rustlang.core.io.ioslice.IoSliceMut
+import io.github.kotlinmania.rustlang.core.io.seek.Seek
+import io.github.kotlinmania.rustlang.core.io.seek.SeekFrom
+import io.github.kotlinmania.rustlang.core.io.write.Write
 import io.github.kotlinmania.rustlang.core.num.saturatingAdd
-import io.github.kotlinmania.tempfile.error.IoErrorKind
-import io.github.kotlinmania.tempfile.error.IoException
-import io.github.kotlinmania.tempfile.file.SeekFrom
-import io.github.kotlinmania.tempfile.file.TempFile
+import io.github.kotlinmania.rustlang.core.result.Result
+import io.github.kotlinmania.rustlang.core.slice.getMut
+import io.github.kotlinmania.rustlang.std.fs.File
+import io.github.kotlinmania.rustlang.std.path.Path
+import io.github.kotlinmania.rustlang.std.path.PathBuf
 import io.github.kotlinmania.tempfile.file.tempfile
 import io.github.kotlinmania.tempfile.file.tempfileIn
 
 /**
- * In-memory seekable byte cursor matching `std::io::Cursor<Vec<u8>>` for [SpooledData.InMemory].
- */
-public class SpooledCursor(
-    private var data: ByteArray = ByteArray(0),
-    private var length: Int = 0,
-    private var cursorPos: Long = 0L,
-) {
-    public fun position(): Long = cursorPos
-
-    public fun setPosition(pos: Long) {
-        cursorPos = pos
-    }
-
-    public fun getRef(): ByteArray = data.copyOf(length)
-
-    public fun resize(newLen: Int, fillByte: Byte = 0) {
-        if (newLen > data.size) {
-            val startFill = length
-            data = data.copyOf(newLen)
-            if (fillByte.toInt() != 0 && newLen > startFill) {
-                data.fill(fillByte, startFill, newLen)
-            }
-        } else if (newLen > length) {
-            data.fill(fillByte, length, newLen)
-        } else if (newLen < length) {
-            data = data.copyOf(newLen)
-        }
-        length = newLen
-    }
-
-    public fun read(buf: ByteArray): Result<Int> {
-        if (buf.isEmpty() || cursorPos >= length.toLong()) {
-            return Result.success(0)
-        }
-        val available = (length.toLong() - cursorPos).toInt()
-        val toRead = minOf(buf.size, available)
-        val start = cursorPos.toInt()
-        data.copyInto(buf, destinationOffset = 0, startIndex = start, endIndex = start + toRead)
-        cursorPos += toRead.toLong()
-        return Result.success(toRead)
-    }
-
-    public fun readVectored(bufs: List<ByteArray>): Result<Int> {
-        var total = 0
-        for (buf in bufs) {
-            val n = read(buf).getOrElse { err -> return Result.failure(err) }
-            total += n
-            if (n < buf.size) break
-        }
-        return Result.success(total)
-    }
-
-    public fun readToEnd(buf: MutableList<Byte>): Result<Int> {
-        if (cursorPos >= length.toLong()) {
-            return Result.success(0)
-        }
-        val start = cursorPos.toInt()
-        for (idx in start until length) {
-            buf.add(data[idx])
-        }
-        val count = length - start
-        cursorPos = length.toLong()
-        return Result.success(count)
-    }
-
-    public fun readAllBytes(): Result<ByteArray> {
-        if (cursorPos >= length.toLong()) {
-            return Result.success(ByteArray(0))
-        }
-        val start = cursorPos.toInt()
-        val out = data.copyOfRange(start, length)
-        cursorPos = length.toLong()
-        return Result.success(out)
-    }
-
-    public fun readToString(buf: StringBuilder): Result<Int> {
-        val slice = readAllBytes().getOrElse { err -> return Result.failure(err) }
-        if (slice.isEmpty()) return Result.success(0)
-        buf.append(slice.decodeToString())
-        return Result.success(slice.size)
-    }
-
-    public fun readExact(buf: ByteArray): Result<Unit> {
-        if (cursorPos > length.toLong() - buf.size.toLong()) {
-            return Result.failure(IoException(IoErrorKind.UnexpectedEof, "failed to fill whole buffer"))
-        }
-        val n = read(buf).getOrElse { err -> return Result.failure(err) }
-        return if (n == buf.size) {
-            Result.success(Unit)
-        } else {
-            Result.failure(IoException(IoErrorKind.UnexpectedEof, "failed to fill whole buffer"))
-        }
-    }
-
-    public fun write(buf: ByteArray): Result<Int> {
-        if (cursorPos < 0L || cursorPos > Int.MAX_VALUE.toLong() - buf.size.toLong()) {
-            return Result.failure(IoException(IoErrorKind.InvalidInput, "cursor write overflow"))
-        }
-        val start = cursorPos.toInt()
-        val end = start + buf.size
-        if (end > data.size) {
-            data = data.copyOf(maxOf(end, data.size * 2))
-        } else if (start > length) {
-            data.fill(0, length, start)
-        }
-        buf.copyInto(data, destinationOffset = start)
-        if (end > length) {
-            length = end
-        }
-        cursorPos = end.toLong()
-        return Result.success(buf.size)
-    }
-
-    public fun writeVectored(bufs: List<ByteArray>): Result<Int> {
-        var total = 0
-        for (buf in bufs) {
-            val n = write(buf).getOrElse { err -> return Result.failure(err) }
-            total += n
-        }
-        return Result.success(total)
-    }
-
-    public fun flush(): Result<Unit> = Result.success(Unit)
-
-    public fun seek(pos: SeekFrom): Result<Long> {
-        val target =
-            when (pos) {
-                is SeekFrom.Start -> pos.position
-                is SeekFrom.End -> {
-                    val base = length.toLong()
-                    val sum = base + pos.offset
-                    if ((pos.offset > 0 && sum < base) || (pos.offset < 0 && sum > base)) {
-                        return Result.failure(IoException(IoErrorKind.InvalidInput, "seek overflow"))
-                    }
-                    sum
-                }
-                is SeekFrom.Current -> {
-                    val base = cursorPos
-                    val sum = base + pos.offset
-                    if ((pos.offset > 0 && sum < base) || (pos.offset < 0 && sum > base)) {
-                        return Result.failure(IoException(IoErrorKind.InvalidInput, "seek overflow"))
-                    }
-                    sum
-                }
-            }
-        if (target < 0L) {
-            return Result.failure(
-                IoException(IoErrorKind.InvalidInput, "invalid seek to a negative or overflowing position"),
-            )
-        }
-        cursorPos = target
-        return Result.success(cursorPos)
-    }
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is SpooledCursor) return false
-        return cursorPos == other.cursorPos && getRef().contentEquals(other.getRef())
-    }
-
-    override fun hashCode(): Int = 31 * getRef().contentHashCode() + cursorPos.hashCode()
-}
-
-/**
- * Wrapper for the two backing states of a [SpooledTempFile]: in-memory [SpooledCursor] or on-disk [TempFile].
+ * A wrapper for the two states of a [SpooledTempFile]. Either:
+ *
+ * 1. An in-memory [Cursor] representing the state of the file.
+ * 2. A temporary [File].
  */
 public sealed class SpooledData {
-    public data class InMemory(
-        public val cursor: SpooledCursor,
-    ) : SpooledData()
+    public class InMemory internal constructor(valueCtorArg: Cursor<Vec<UByte, Global>>) : SpooledData() {
+        public var value: Cursor<Vec<UByte, Global>> = valueCtorArg
+            internal set
 
-    public data class OnDisk(
-        public val file: TempFile,
-    ) : SpooledData()
-}
+        public operator fun component1(): Cursor<Vec<UByte, Global>> = this.value
 
-/**
- * Create a new [SpooledTempFile] with maximum in-memory size [maxSize].
- */
-public fun spooledTempfile(maxSize: Int): SpooledTempFile = SpooledTempFile.new(maxSize)
+        public fun copy(value: Cursor<Vec<UByte, Global>> = this.value): InMemory = InMemory(valueCtorArg = value)
 
-/**
- * Construct a new [SpooledTempFile] backed by a temporary file in [dir] upon rollover.
- */
-public fun spooledTempfileIn(maxSize: Int, dir: String): SpooledTempFile = SpooledTempFile.newIn(maxSize, dir)
-
-internal fun cursorToTempfile(cursor: SpooledCursor, dir: String?): Result<TempFile> {
-    val created =
-        if (dir != null) {
-            tempfileIn(dir)
-        } else {
-            tempfile()
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is InMemory) return false
+            if (this.value != other.value) return false
+            return true
         }
-    val file = created.getOrElse { err -> return Result.failure(err) }
-    val writeRes = file.writeAll(cursor.getRef())
-    if (writeRes.isFailure) {
-        return Result.failure(writeRes.exceptionOrNull()!!)
+
+        override fun hashCode(): Int = this.value.hashCode()
+
+        public companion object {
+            public operator fun invoke(
+                value: Cursor<Vec<UByte, Global>>,
+            ): InMemory = InMemory(
+                valueCtorArg = value,
+            )
+        }
     }
-    val seekRes = file.seek(SeekFrom.Start(cursor.position()))
-    if (seekRes.isFailure) {
-        return Result.failure(seekRes.exceptionOrNull()!!)
-    }
-    return Result.success(file)
+    public data class OnDisk(public var value: File) : SpooledData()
 }
 
 /**
- * Temporary file that buffers writes in memory up to [maxSize] bytes before rolling over to disk.
+ * An object that behaves like a regular temporary file, but keeps data in
+ * memory until it reaches a configured size, at which point the data is
+ * written to a temporary file on disk, and further operations use the file
+ * on disk.
  */
 public open class SpooledTempFile(
     public var maxSize: Int,
-    public var dir: String? = null,
-    private var innerState: SpooledData = SpooledData.InMemory(SpooledCursor()),
-) {
+    public var dir: PathBuf?,
+    public var inner: SpooledData,
+) : Read<SpooledTempFile>, Write<SpooledTempFile>, Seek {
+    /**
+     * Returns true if the file has been rolled over to disk.
+     */
     public open fun isRolled(): Boolean =
-        when (innerState) {
+        when (this.inner) {
             is SpooledData.InMemory -> false
             is SpooledData.OnDisk -> true
         }
 
-    public open fun roll(): Result<Unit> {
-        val current = innerState
-        if (current is SpooledData.InMemory) {
-            val diskFile =
-                cursorToTempfile(current.cursor, dir).getOrElse { err ->
-                    return Result.failure(err)
-                }
-            innerState = SpooledData.OnDisk(diskFile)
-        }
-        return Result.success(Unit)
-    }
-
-    public open fun setLen(size: Long): Result<Unit> {
-        if (size < 0L) {
-            return Result.failure(IoException(IoErrorKind.InvalidInput, "negative length: $size"))
-        }
-        if (size > maxSize.toLong()) {
-            val rollRes = roll()
-            if (rollRes.isFailure) return rollRes
-        }
-        return when (val current = innerState) {
+    /**
+     * Rolls over to a file on disk, regardless of current size. Does nothing
+     * if already rolled over.
+     */
+    public open fun roll(): Result<Unit, Error> {
+        when (val matchVal = this.inner) {
             is SpooledData.InMemory -> {
-                current.cursor.resize(size.toInt(), 0)
-                Result.success(Unit)
+                val (cursor) = matchVal
+                this.inner = SpooledData.OnDisk(when (val tryResult = cursorToTempfile(cursor, this.dir)) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Unit, Error>(tryResult.errValue()) })
             }
-            is SpooledData.OnDisk -> current.file.setLen(size)
+            else -> {}
+        }
+        return Result.Ok<Unit, Error>(Unit)
+    }
+
+    /**
+     * Truncate the file to the specified size.
+     */
+    public open fun setLen(size: ULong): Result<Unit, Error> {
+        if (size > this.maxSize.toULong()) {
+            when (val tryResult = this.roll()) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Unit, Error>(tryResult.errValue()) }
+            // does nothing if already rolled over
+        }
+        return when (val matchVal = this.inner) {
+            is SpooledData.InMemory -> {
+                val (cursor) = matchVal
+                cursor.getMut().resize(size.toInt(), 0)
+                Result.Ok<Unit, Error>(Unit)
+            }
+            is SpooledData.OnDisk -> {
+                val (file) = matchVal
+                file.setLen(size)
+            }
         }
     }
 
-    public open fun intoInner(): SpooledData = innerState
+    /**
+     * Consumes and returns the inner `SpooledData` type.
+     */
+    public open fun intoInner(): SpooledData = this.inner
 
-    public open fun intoFile(): Result<TempFile> =
-        when (val current = innerState) {
-            is SpooledData.InMemory -> cursorToTempfile(current.cursor, dir)
-            is SpooledData.OnDisk -> Result.success(current.file)
-        }
-
-    public open fun read(buf: ByteArray): Result<Int> =
-        when (val current = innerState) {
-            is SpooledData.InMemory -> current.cursor.read(buf)
-            is SpooledData.OnDisk -> current.file.read(buf)
-        }
-
-    public open fun readVectored(bufs: List<ByteArray>): Result<Int> =
-        when (val current = innerState) {
-            is SpooledData.InMemory -> current.cursor.readVectored(bufs)
-            is SpooledData.OnDisk -> current.file.readVectored(bufs)
-        }
-
-    public open fun readToEnd(buf: MutableList<Byte>): Result<Int> =
-        when (val current = innerState) {
-            is SpooledData.InMemory -> current.cursor.readToEnd(buf)
-            is SpooledData.OnDisk -> current.file.readToEnd(buf)
-        }
-
-    public open fun readAllBytes(): Result<ByteArray> =
-        when (val current = innerState) {
-            is SpooledData.InMemory -> current.cursor.readAllBytes()
-            is SpooledData.OnDisk -> current.file.readAllBytes()
-        }
-
-    public open fun readToString(buf: StringBuilder): Result<Int> =
-        when (val current = innerState) {
-            is SpooledData.InMemory -> current.cursor.readToString(buf)
-            is SpooledData.OnDisk -> current.file.readToString(buf)
-        }
-
-    public open fun readExact(buf: ByteArray): Result<Unit> =
-        when (val current = innerState) {
-            is SpooledData.InMemory -> current.cursor.readExact(buf)
-            is SpooledData.OnDisk -> current.file.readExact(buf)
-        }
-
-    public open fun write(buf: ByteArray): Result<Int> {
-        val current = innerState
-        if (current is SpooledData.InMemory) {
-            val curPos = current.cursor.position()
-            if (curPos < 0L || curPos > Int.MAX_VALUE.toLong() - buf.size.toLong()) {
-                return Result.failure(IoException(IoErrorKind.InvalidInput, "spooled write position overflow"))
+    /**
+     * Convert into a regular unnamed temporary file, writing it to disk if necessary.
+     */
+    public open fun intoFile(): Result<File, Error> =
+        when (val matchVal = this.inner) {
+            is SpooledData.InMemory -> {
+                val (cursor) = matchVal
+                cursorToTempfile(cursor, this.dir)
             }
-            val projected = curPos.toULong().saturatingAdd(buf.size.toULong())
-            if (projected > maxSize.toULong()) {
-                val rollRes = roll()
-                if (rollRes.isFailure) return Result.failure(rollRes.exceptionOrNull()!!)
+            is SpooledData.OnDisk -> {
+                val (file) = matchVal
+                Result.Ok<File, Error>(file)
             }
         }
-        return when (val updated = innerState) {
-            is SpooledData.InMemory -> updated.cursor.write(buf)
-            is SpooledData.OnDisk -> updated.file.write(buf)
+
+    public override fun read(buf: MutableList<UByte>): Result<Int, Error> =
+        when (val matchVal = this.inner) {
+            is SpooledData.InMemory -> {
+                val (cursor) = matchVal
+                cursor.read(buf)
+            }
+            is SpooledData.OnDisk -> {
+                val (file) = matchVal
+                file.read(buf)
+            }
+        }
+
+    public override fun readVectored(bufs: MutableList<IoSliceMut>): Result<Int, Error> =
+        when (val matchVal = this.inner) {
+            is SpooledData.InMemory -> {
+                val (cursor) = matchVal
+                cursor.readVectored(bufs)
+            }
+            is SpooledData.OnDisk -> {
+                val (file) = matchVal
+                file.readVectored(bufs)
+            }
+        }
+
+    public override fun readToEnd(buf: Vec<UByte, Global>): Result<Int, Error> =
+        when (val matchVal = this.inner) {
+            is SpooledData.InMemory -> {
+                val (cursor) = matchVal
+                cursor.readToEnd(buf)
+            }
+            is SpooledData.OnDisk -> {
+                val (file) = matchVal
+                file.readToEnd(buf)
+            }
+        }
+
+    public override fun readToString(buf: RustAllocString): Result<Int, Error> =
+        when (val matchVal = this.inner) {
+            is SpooledData.InMemory -> {
+                val (cursor) = matchVal
+                cursor.readToString(buf)
+            }
+            is SpooledData.OnDisk -> {
+                val (file) = matchVal
+                file.readToString(buf)
+            }
+        }
+
+    public override fun readExact(buf: MutableList<UByte>): Result<Unit, Error> =
+        when (val matchVal = this.inner) {
+            is SpooledData.InMemory -> {
+                val (cursor) = matchVal
+                cursor.readExact(buf)
+            }
+            is SpooledData.OnDisk -> {
+                val (file) = matchVal
+                file.readExact(buf)
+            }
+        }
+
+    public override fun write(buf: List<UByte>): Result<Int, Error> {
+        // roll over to file if necessary
+        if (run {
+            val matchVal = this.inner
+            when {
+                matchVal is SpooledData.InMemory && matchVal.value.position().saturatingAdd(buf.size.toULong()) > this.maxSize.toULong() -> true
+                else -> false
+            }
+        }) {
+            when (val tryResult = this.roll()) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Int, Error>(tryResult.errValue()) }
+        }
+        // write the bytes
+        return when (val matchVal1 = this.inner) {
+            is SpooledData.InMemory -> {
+                val (cursor) = matchVal1
+                cursor.write(buf)
+            }
+            is SpooledData.OnDisk -> {
+                val (file) = matchVal1
+                file.write(buf)
+            }
         }
     }
 
-    public open fun writeAll(buf: ByteArray): Result<Unit> = write(buf).map { }
-
-    public open fun writeVectored(bufs: List<ByteArray>): Result<Int> {
-        val current = innerState
-        if (current is SpooledData.InMemory) {
-            var projected = current.cursor.position().toULong()
-            for (b in bufs) {
-                projected = projected.saturatingAdd(b.size.toULong())
+    public override fun writeVectored(bufs: List<IoSlice>): Result<Int, Error> {
+        if (run {
+            val matchVal = this.inner
+            when {
+                matchVal is SpooledData.InMemory && bufs.fold(matchVal.value.position(), { a, b -> a.saturatingAdd(b.deref().size.toULong()) }) > this.maxSize.toULong() -> true
+                else -> false
             }
-            if (projected > maxSize.toULong()) {
-                val rollRes = roll()
-                if (rollRes.isFailure) return Result.failure(rollRes.exceptionOrNull()!!)
-            }
+        }) {
+            when (val tryResult = this.roll()) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<Int, Error>(tryResult.errValue()) }
         }
-        return when (val updated = innerState) {
-            is SpooledData.InMemory -> updated.cursor.writeVectored(bufs)
-            is SpooledData.OnDisk -> updated.file.writeVectored(bufs)
+        return when (val matchVal1 = this.inner) {
+            is SpooledData.InMemory -> {
+                val (cursor) = matchVal1
+                cursor.writeVectored(bufs)
+            }
+            is SpooledData.OnDisk -> {
+                val (file) = matchVal1
+                file.writeVectored(bufs)
+            }
         }
     }
 
-    public open fun flush(): Result<Unit> =
-        when (val current = innerState) {
-            is SpooledData.InMemory -> current.cursor.flush()
-            is SpooledData.OnDisk -> current.file.flush()
+    public override fun flush(): Result<Unit, Error> =
+        when (val matchVal = this.inner) {
+            is SpooledData.InMemory -> {
+                val (cursor) = matchVal
+                cursor.flush()
+            }
+            is SpooledData.OnDisk -> {
+                val (file) = matchVal
+                file.flush()
+            }
         }
 
-    public open fun seek(pos: SeekFrom): Result<Long> =
-        when (val current = innerState) {
-            is SpooledData.InMemory -> current.cursor.seek(pos)
-            is SpooledData.OnDisk -> current.file.seek(pos)
+    public override fun seek(pos: SeekFrom): Result<ULong, Error> =
+        when (val matchVal = this.inner) {
+            is SpooledData.InMemory -> {
+                val (cursor) = matchVal
+                cursor.seek(pos)
+            }
+            is SpooledData.OnDisk -> {
+                val (file) = matchVal
+                file.seek(pos)
+            }
         }
-
-    public open fun streamPosition(): Result<Long> = seek(SeekFrom.Current(0L))
 
     public companion object {
-        public fun new(maxSize: Int): SpooledTempFile =
-            SpooledTempFile(
-                maxSize = maxSize,
-                dir = null,
-                innerState = SpooledData.InMemory(SpooledCursor()),
-            )
+        /**
+         * Construct a new [SpooledTempFile].
+         */
+        public fun new(maxSize: Int): SpooledTempFile = SpooledTempFile(maxSize = maxSize, dir = null, inner = SpooledData.InMemory(Cursor.new(Vec.new())))
 
-        public fun newIn(maxSize: Int, dir: String): SpooledTempFile =
-            SpooledTempFile(
-                maxSize = maxSize,
-                dir = dir,
-                innerState = SpooledData.InMemory(SpooledCursor()),
-            )
+        /**
+         * Construct a new [SpooledTempFile], backed by a file in the specified directory.
+         */
+        public fun newIn(maxSize: Int, dir: Path): SpooledTempFile = SpooledTempFile(maxSize = maxSize, dir = dir.toOwned(), inner = SpooledData.InMemory(Cursor.new(Vec.new())))
     }
+}
+
+/**
+ * Create a new [SpooledTempFile]. Also see [spooledTempfileIn].
+ *
+ * # Security
+ *
+ * This variant is secure/reliable in the presence of a pathological temporary
+ * file cleaner.
+ *
+ * # Backing Storage
+ *
+ * By default, the underlying temporary file will be created in your operating system's temporary
+ * file directory which is _often_ an in-memory filesystem. You may want to consider using
+ * [spooledTempfileIn] instead, passing a storage-backed filesystem (e.g., `/ var / tmp` on
+ * Linux).
+ *
+ * # Resource Leaking
+ *
+ * The temporary file will be automatically removed by the OS when the last
+ * handle to it is closed. This doesn't rely on Rust destructors being run, so
+ * will (almost) never fail to clean up the temporary file.
+ *
+ * # Examples
+ *
+ * ```kotlin
+ * import io.github.kotlinmania.rustlang.core.result.Result
+ * import io.github.kotlinmania.rustlang.std.io.Write
+ * import tempfile.spooledTempfile
+ *
+ * var file = spooledTempfile(15)
+ * file.appendLine("short line")
+ * check(!file.isRolled())
+ * // as a result of this write call, the size of the data will exceed
+ * // `maxSize` (15), so it will be written to a temporary file on disk,
+ * // and the in-memory buffer will be dropped
+ * file.appendLine("marvin gardens")
+ * check(file.isRolled())
+ * return Result.Ok(Unit)
+ * ```
+ */
+public fun spooledTempfile(maxSize: Int): SpooledTempFile = SpooledTempFile.new(maxSize)
+
+/**
+ * Construct a new [SpooledTempFile], backed by a file in the specified directory. Use this when,
+ * e.g., you need the temporary file to be backed by a specific filesystem (e.g., when your default
+ * temporary directory is in-memory). Also see [spooledTempfile].
+ *
+ * **NOTE:** The specified path isn't checked until the temporary file is "rolled over" into a real
+ * temporary file. If the specified directory isn't writable, writes to the temporary file will
+ * fail once the `maxSize` is reached.
+ */
+public fun spooledTempfileIn(maxSize: Int, dir: Path): SpooledTempFile = SpooledTempFile.newIn(maxSize, dir)
+
+/**
+ * Write a cursor into a temporary file, returning the temporary file.
+ */
+internal fun cursorToTempfile(cursor: Cursor<Vec<UByte, Global>>, p: PathBuf?): Result<File, Error> {
+    var file =
+        when (p) {
+            null -> when (val tryResult = tempfile()) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<File, Error>(tryResult.errValue()) }
+            else -> {
+                val p1 = p
+                when (val tryResult = tempfileIn(p1)) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<File, Error>(tryResult.errValue()) }
+            }
+        }
+    when (val tryResult = file.writeAll(cursor.getRef())) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<File, Error>(tryResult.errValue()) }
+    when (val tryResult = file.seek(SeekFrom.Start(cursor.position()))) { is Result.Ok -> tryResult.okValue(); is Result.Err -> return Result.Err<File, Error>(tryResult.errValue()) }
+    return Result.Ok<File, Error>(file)
 }
