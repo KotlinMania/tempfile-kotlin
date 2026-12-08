@@ -734,7 +734,7 @@ public open class NamedTempFile<F>(
  *
  * [Builder]: struct.Builder.html
  */
-public fun NamedTempFile.Companion.new(): Result<NamedTempFile, io.github.kotlinmania.rustlang.core.io.error.Error> = Builder.new().tempfile()
+public fun NamedTempFile.Companion.new(): Result<NamedTempFile<File>, io.github.kotlinmania.rustlang.core.io.error.Error> = Builder.new().tempfile()
 
 /**
  * Create a new named temporary file in the specified directory.
@@ -749,7 +749,7 @@ public fun NamedTempFile.Companion.new(): Result<NamedTempFile, io.github.kotlin
  *
  * [NamedTempFile.new]: #method.new
  */
-public fun NamedTempFile.Companion.newIn(dir: Path): Result<NamedTempFile, io.github.kotlinmania.rustlang.core.io.error.Error> = Builder.new().tempfileIn(dir)
+public fun NamedTempFile.Companion.newIn(dir: Path): Result<NamedTempFile<File>, io.github.kotlinmania.rustlang.core.io.error.Error> = Builder.new().tempfileIn(dir)
 
 /**
  * Create a new named temporary file with the specified filename suffix.
@@ -758,7 +758,7 @@ public fun NamedTempFile.Companion.newIn(dir: Path): Result<NamedTempFile, io.gi
  *
  * [NamedTempFile.new]: #method.new
  */
-public fun NamedTempFile.Companion.withSuffix(suffix: OsStr): Result<NamedTempFile, io.github.kotlinmania.rustlang.core.io.error.Error> = Builder.new().suffix(suffix).tempfile()
+public fun NamedTempFile.Companion.withSuffix(suffix: OsStr): Result<NamedTempFile<File>, io.github.kotlinmania.rustlang.core.io.error.Error> = Builder.new().suffix(suffix).tempfile()
 
 /**
  * Create a new named temporary file with the specified filename suffix,
@@ -774,7 +774,7 @@ public fun NamedTempFile.Companion.withSuffix(suffix: OsStr): Result<NamedTempFi
  *
  * [NamedTempFile.new]: #method.new
  */
-public fun NamedTempFile.Companion.withSuffixIn(suffix: OsStr, dir: Path): Result<NamedTempFile, io.github.kotlinmania.rustlang.core.io.error.Error> = Builder.new().suffix(suffix).tempfileIn(dir)
+public fun NamedTempFile.Companion.withSuffixIn(suffix: OsStr, dir: Path): Result<NamedTempFile<File>, io.github.kotlinmania.rustlang.core.io.error.Error> = Builder.new().suffix(suffix).tempfileIn(dir)
 
 /**
  * Create a new named temporary file with the specified filename prefix.
@@ -783,7 +783,7 @@ public fun NamedTempFile.Companion.withSuffixIn(suffix: OsStr, dir: Path): Resul
  *
  * [NamedTempFile.new]: #method.new
  */
-public fun NamedTempFile.Companion.withPrefix(prefix: OsStr): Result<NamedTempFile, io.github.kotlinmania.rustlang.core.io.error.Error> = Builder.new().prefix(prefix).tempfile()
+public fun NamedTempFile.Companion.withPrefix(prefix: OsStr): Result<NamedTempFile<File>, io.github.kotlinmania.rustlang.core.io.error.Error> = Builder.new().prefix(prefix).tempfile()
 
 /**
  * Create a new named temporary file with the specified filename prefix,
@@ -799,7 +799,7 @@ public fun NamedTempFile.Companion.withPrefix(prefix: OsStr): Result<NamedTempFi
  *
  * [NamedTempFile.new]: #method.new
  */
-public fun NamedTempFile.Companion.withPrefixIn(prefix: OsStr, dir: Path): Result<NamedTempFile, io.github.kotlinmania.rustlang.core.io.error.Error> = Builder.new().prefix(prefix).tempfileIn(dir)
+public fun NamedTempFile.Companion.withPrefixIn(prefix: OsStr, dir: Path): Result<NamedTempFile<File>, io.github.kotlinmania.rustlang.core.io.error.Error> = Builder.new().prefix(prefix).tempfileIn(dir)
 
 /**
  * Securely reopen the temporary file.

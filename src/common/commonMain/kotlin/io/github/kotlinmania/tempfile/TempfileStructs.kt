@@ -278,7 +278,7 @@ public open class Builder(
      * [security]: struct.NamedTempFile.html#security
      * [resource-leaking]: struct.NamedTempFile.html#resource-leaking
      */
-    public open fun tempfile(): Result<NamedTempFile, Error> = this.tempfileIn(tempDir())
+    public open fun tempfile(): Result<NamedTempFile<File>, Error> = this.tempfileIn(tempDir())
 
     /**
      * Create the named temporary file in the specified directory.
@@ -310,7 +310,7 @@ public open class Builder(
      * [security]: struct.NamedTempFile.html#security
      * [resource-leaking]: struct.NamedTempFile.html#resource-leaking
      */
-    public open fun tempfileIn(dir: Path): Result<NamedTempFile, Error> =
+    public open fun tempfileIn(dir: Path): Result<NamedTempFile<File>, Error> =
         createHelper(dir, this.prefix, this.suffix, this.randomLen, { path ->
             createNamed(path, OpenOptions.new().append(this.append), this.permissions, this.disableCleanup)
         })

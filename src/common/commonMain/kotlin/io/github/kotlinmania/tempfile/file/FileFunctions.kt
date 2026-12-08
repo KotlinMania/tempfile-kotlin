@@ -74,7 +74,7 @@ public fun tempfile(): Result<File, Error> = tempfileIn(tempDir())
  */
 public fun tempfileIn(dir: Path): Result<File, Error> = create(dir)
 
-public fun createNamed(path: PathBuf, openOptions: OpenOptions, permissions: Permissions?, keep: Boolean): Result<NamedTempFile, Error> = io.github.kotlinmania.tempfile.file.imp.unix.createNamed(path, openOptions, permissions).withErrPath({ path.clone() }).map({ file -> NamedTempFile(path = TempPath(path = path.intoBoxedPath(), disableCleanup = keep), file = file) })
+public fun createNamed(path: PathBuf, openOptions: OpenOptions, permissions: Permissions?, keep: Boolean): Result<NamedTempFile<File>, Error> = io.github.kotlinmania.tempfile.file.imp.unix.createNamed(path, openOptions, permissions).withErrPath({ path.clone() }).map({ file -> NamedTempFile(path = TempPath(path = path.intoBoxedPath(), disableCleanup = keep), file = file) })
 
 public fun fromError(error: PathPersistError): Error = error.error
 

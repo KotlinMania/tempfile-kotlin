@@ -311,8 +311,8 @@ public open class SpooledTempFile(
  * # Examples
  *
  * ```kotlin
+ * import io.github.kotlinmania.rustlang.core.io.write.Write
  * import io.github.kotlinmania.rustlang.core.result.Result
- * import io.github.kotlinmania.rustlang.std.io.Write
  * import tempfile.spooledTempfile
  *
  * var file = spooledTempfile(15)
