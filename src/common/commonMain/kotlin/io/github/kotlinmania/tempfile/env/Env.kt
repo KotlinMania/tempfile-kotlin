@@ -7,7 +7,7 @@ import io.github.kotlinmania.rustlang.std.path.PathBuf
 import io.github.kotlinmania.oncecell.OnceCell as OnceLock
 import io.github.kotlinmania.rustlang.std.env.tempDir as tempDirFromEnv
 
-public var DEFAULT_TEMPDIR: OnceLock<PathBuf> = OnceLock.new()
+public val DEFAULT_TEMPDIR: OnceLock<PathBuf> = OnceLock.new()
 
 /**
  * Override the default temporary directory (defaults to [std.env.tempDir]). This function

@@ -19,8 +19,15 @@ import io.github.kotlinmania.rustlang.core.slice.getMut
 import io.github.kotlinmania.rustlang.std.fs.File
 import io.github.kotlinmania.rustlang.std.path.Path
 import io.github.kotlinmania.rustlang.std.path.PathBuf
+import io.github.kotlinmania.tempfile.file.readExact
+import io.github.kotlinmania.tempfile.file.readToEnd
+import io.github.kotlinmania.tempfile.file.readToString
+import io.github.kotlinmania.tempfile.file.readVectored
+import io.github.kotlinmania.tempfile.file.seek
 import io.github.kotlinmania.tempfile.file.tempfile
 import io.github.kotlinmania.tempfile.file.tempfileIn
+import io.github.kotlinmania.tempfile.file.writeAll
+import io.github.kotlinmania.tempfile.file.writeVectored
 
 /**
  * A wrapper for the two states of a [SpooledTempFile]. Either:
@@ -68,6 +75,10 @@ public open class SpooledTempFile(
     public var dir: PathBuf?,
     public var inner: SpooledData,
 ) : Read<SpooledTempFile>, Write<SpooledTempFile>, Seek {
+    override fun toString(): String = "SpooledTempFile(maxSize=$maxSize, dir=$dir, inner=$inner)"
+
+    public override fun byRef(): SpooledTempFile = this
+
     /**
      * Returns true if the file has been rolled over to disk.
      */

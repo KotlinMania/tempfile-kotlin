@@ -31,6 +31,30 @@ public open class Builder(
 ) {
     public open fun clone(): Builder = Builder(randomLen, prefix, suffix, append, permissions, disableCleanup)
 
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is Builder) return false
+        if (this.randomLen != other.randomLen) return false
+        if (this.prefix != other.prefix) return false
+        if (this.suffix != other.suffix) return false
+        if (this.append != other.append) return false
+        if (this.permissions != other.permissions) return false
+        if (this.disableCleanup != other.disableCleanup) return false
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = this.randomLen.hashCode()
+        result = 31 * result + this.prefix.hashCode()
+        result = 31 * result + this.suffix.hashCode()
+        result = 31 * result + this.append.hashCode()
+        result = 31 * result + (this.permissions?.hashCode() ?: 0)
+        result = 31 * result + this.disableCleanup.hashCode()
+        return result
+    }
+
+    override fun toString(): String = "Builder(randomLen=$randomLen, prefix=$prefix, suffix=$suffix, append=$append, permissions=$permissions, disableCleanup=$disableCleanup)"
+
     /**
      * Set a custom filename prefix.
      *

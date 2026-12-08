@@ -10,6 +10,8 @@ public open class PathError(
     public var path: PathBuf,
     public var err: io.github.kotlinmania.rustlang.core.io.error.Error,
 ) : Error {
+    override fun toString(): String = "PathError(path=$path, err=$err)"
+
     public open fun fmt(f: StringBuilder): Result<Unit, io.github.kotlinmania.rustlang.core.fmt.Error> = run { f.append("${this.err} at path ${this.path}"); Result.Ok<Unit, io.github.kotlinmania.rustlang.core.fmt.Error>(Unit) }
 
     public override fun source(): Error? = this.err.source()

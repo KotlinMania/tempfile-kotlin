@@ -49,6 +49,8 @@ public open class PathPersistError(
      */
     public var path: TempPath,
 ) : Error {
+    override fun toString(): String = "PathPersistError(error=$error, path=$path)"
+
     public open fun fmt(f: StringBuilder): Result<Unit, io.github.kotlinmania.rustlang.core.fmt.Error> = run { f.append("failed to persist temporary file path: ${this.error}"); Result.Ok<Unit, io.github.kotlinmania.rustlang.core.fmt.Error>(Unit) }
 
     public override fun source(): Error? = this.error
@@ -287,7 +289,7 @@ public open class TempPath(
          * **DEPRECATED:** Use [TempPath.tryFromPath] instead to handle the case where looking up
          * the current directory fails.
          */
-        public fun fromPath(path: Any): TempPath {
+        public fun fromPath(path: PathBuf): TempPath {
             val path1 = path
             var path2 = path1.into()
             // Best effort to resolve a relative path. If we fail, we keep the path as-is to
@@ -319,7 +321,7 @@ public open class TempPath(
          *
          * **NOTE:** this function does not check if the target path exists.
          */
-        public fun tryFromPath(path: Any): Result<TempPath, io.github.kotlinmania.rustlang.core.io.error.Error> {
+        public fun tryFromPath(path: PathBuf): Result<TempPath, io.github.kotlinmania.rustlang.core.io.error.Error> {
             val path1 = path
             var path2 = path1.into()
             if (!path2.isAbsolute()) {

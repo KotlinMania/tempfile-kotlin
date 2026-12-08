@@ -18,6 +18,7 @@ import io.github.kotlinmania.rustlang.std.os.windows.io.FromRawHandle
 import io.github.kotlinmania.rustlang.std.os.windows.io.RawHandle
 import io.github.kotlinmania.rustlang.std.path.Path
 import io.github.kotlinmania.tempfile.NUM_RAND_CHARS
+import io.github.kotlinmania.tempfile.file.asRawHandle
 import io.github.kotlinmania.tempfile.util.createHelper
 import io.github.kotlinmania.windowssys.windows.win32.foundation.Handle
 import io.github.kotlinmania.windowssys.windows.win32.foundation.INVALID_HANDLE_VALUE
